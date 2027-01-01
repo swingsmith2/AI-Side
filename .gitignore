@@ -1,0 +1,37 @@
+# Python environments
+.venv/
+.venv-vllm/
+.venv-trtllm/
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# Model weights and exported tensors
+models/
+*.gguf
+*.safetensors
+cuda-infer/weights/
+
+# Build outputs
+**/build/
+*.o
+*.obj
+*.so
+*.apk
+
+# Android deploy artifacts
+android-deploy/bin/
+android-deploy/lib/
+
+# Third-party source tree
+llama.cpp/
+
+# Local datasets
+quant-lab/wikitext-2-raw/
+
+# Editor and OS files
+.idea/
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db
