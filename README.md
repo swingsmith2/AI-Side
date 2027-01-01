@@ -111,10 +111,61 @@ RMSNorm 0.018 ms，RoPE 0.020 ms。校验误差为 0。
 
 `cuda-infer` 用上述算子跑完 Qwen2.5-0.5B Q4_0。和 llama.cpp 对拍：首 token 都是 576，随后 8 个 greedy token 一致。logit 余弦相似度 0.999593，平均绝对误差 0.065，最大绝对误差 0.401。误差来自激活精度：llama.cpp 把激活量化成 Q8_1，`cuda-infer` 使用 FP32。
 
+### Nsight 剖析
+
+Nsight Systems 已对 `cuda-ops` 和 `cuda-infer` 采样。`cuda-infer` 的 GPU Kernel 时间里，Q4 GEMV 占 62.8%，Q8 GEMV 占 21.5%。主机侧 `cudaMalloc` 占 CUDA API 时间的 61.4%，权重是逐个张量分配并拷进 GPU 的。
+
+`cuda-ops` 里，朴素 Q4 反量化合计 27.8 ms，warp 反量化合计 8.8 ms；融合 Q4 GEMV 平均 18.5 us，FP32 GEMV 平均 60.3 us。
+
+Nsight Compute 在这台 WSL 环境返回 `ERR_NVGPUCTRPERM`，硬件计数器没有打开。Kernel 耗时和拷贝时间以 Nsight Systems 和 CUDA Event 为准。
+
+### Stream 与锁页内存
+
+64 MiB 数据，主机到 GPU、Kernel、再拷回主机：
+
+| 路径 | 时间 |
+| --- | --- |
+| 可分页内存，同步拷贝 | 22.783 ms |
+| 锁页内存，同步拷贝 | 15.497 ms |
+| 锁页内存，双 Stream 分 8 块 | 15.252 ms |
+
+锁页内存比可分页内存快 1.47 倍。Nsight Systems 时间线里，双 Stream 的分块拷贝仍然一块接一块执行，所以这一项只比同步锁页快 1.02 倍。
+
+### 视频转码
+
+输入是 1280x720、30 fps 的测试视频，输出缩放到 640x360。
+
+| 路径 | 4 秒 | 20 秒 |
+| --- | --- | --- |
+| CPU 解码、缩放、libx264 | 237 ms | 768 ms |
+| CUVID 解码、scale_cuda、NVENC | 595 ms | 1405 ms |
+| CUVID 解码后下载到主机，再上传给 NVENC | 802 ms | 2345 ms |
+
+20 秒片段上，帧留在 GPU 里比下载再上传快。主机往返从 1405 ms 增加到 2345 ms。这台笔记本上，这条短视频的 CPU 转码仍然快于 NVENC 路径。
+
+### TensorRT
+
+小卷积网络，输入 `3x64x64`，动态 batch 1 到 8。吞吐包含每次的主机和设备拷贝。
+
+| 引擎 | batch 1 | batch 8 |
+| --- | --- | --- |
+| FP32 | 10611 fps | 43270 fps |
+| FP16 | 8144 fps | 20883 fps |
+| INT8 QDQ，首层卷积吃 INT8 输入 | 7559 fps | 36961 fps |
+| FP16 + CUDA Graph，batch 8 |  | 65701 fps |
+
+FP16 相对 FP32 的最大绝对误差是 3.9e-5。INT8 相对 FP32 的最大绝对误差是 7.6e-4。这个小网络的单次推理很短，CUDA Graph 把 batch 8 的 FP16 吞吐从 20883 fps 提到 65701 fps。
+
+### 动态 batch 服务和任务队列
+
+服务监听 `127.0.0.1:8090`。8 个并发推理请求里，实际 batch 出现了 2 和 4。需要 6000 MiB 而当时空闲 4653 MiB 时，任务返回 503。缺失输入文件的任务重试 2 次后失败。正常视频任务完成后写出了转码文件。
+
 ## 目录
 
 | 目录 | 内容 |
 | --- | --- |
+| `cuda-stream` | 锁页内存和 CUDA Stream |
+| `gpu-video` | Nsight 剖析、视频转码、TensorRT、动态 batch 服务 |
 | `cuda-vector-add` | CUDA 向量加法 |
 | `cuda-memory` | 访存实验 |
 | `cuda-gemm` | GEMM |

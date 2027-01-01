@@ -2,12 +2,16 @@
 .venv/
 .venv-vllm/
 .venv-trtllm/
+.venv-gpu/
 __pycache__/
 *.py[cod]
 *.egg-info/
 
 # Model weights and exported tensors
-models/
+/models/
+gpu-video/results/
+gpu-video/models/*.engine
+gpu-video/models/*.onnx.data
 *.gguf
 *.safetensors
 cuda-infer/weights/
