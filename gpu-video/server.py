@@ -14,6 +14,7 @@ from pathlib import Path
 
 import numpy as np
 
+from highlight import score_highlight
 from trt_bench import Runner
 
 ROOT = Path(__file__).resolve().parent
@@ -100,12 +101,31 @@ def run_video_job(job_id: str) -> None:
         duration = job.get("duration")
         width = int(job.get("width", 640))
         height = int(job.get("height", 360))
+        auto_highlight = bool(job.get("auto_highlight"))
+        highlight_duration = float(job.get("highlight_duration") or duration or 4)
     out = RESULT_DIR / f"{job_id}.mp4"
     try:
         if not src.exists():
             raise FileNotFoundError(str(src))
         set_job(job_id, stage="probe", detail="读取源视频信息")
         source = probe_video(src)
+        if auto_highlight:
+            set_job(job_id, stage="score", detail="按音量和画面变化给每秒打分")
+            highlight = score_highlight(src, highlight_duration)
+            start = float(highlight["start"])
+            duration = float(highlight["length"])
+            set_job(
+                job_id,
+                start=start,
+                duration=duration,
+                highlight=highlight,
+                stage="select",
+                detail=(
+                    f"选出分数最高的连续 {duration:.1f}s: "
+                    f"{start:.1f}s 到 {start + duration:.1f}s, "
+                    f"窗口分 {highlight['window_score']}"
+                ),
+            )
         set_job(job_id, stage="clip", detail=f"从 {start:.1f}s 剪辑", source=source)
 
         cmd = [
@@ -234,6 +254,8 @@ class Handler(BaseHTTPRequestHandler):
                 "need_mib": need,
                 "start": float(data.get("start", 0)),
                 "duration": data.get("duration"),
+                "auto_highlight": bool(data.get("auto_highlight", False)),
+                "highlight_duration": data.get("highlight_duration", data.get("duration")),
                 "width": int(data.get("width", 640)),
                 "height": int(data.get("height", 360)),
                 "created_at": time.time(),
